@@ -1057,6 +1057,9 @@ pub struct InputSettings {
     /// Windows device-local Quicker compatibility mode, default off. Never replicated.
     #[serde(default)]
     pub quicker_compat: bool,
+    /// macOS device-local Mos scroll compatibility, default off.
+    #[serde(default)]
+    pub mos_compat: bool,
     /// Physical source preference, persisted only by this device.
     #[serde(default = "default_true")]
     pub forward_wheel_by_lines: bool,
@@ -3199,6 +3202,7 @@ fn test_input_settings() -> InputSettings {
         forward_injected_input: true,
         take_foreground_on_leave: false,
         quicker_compat: false,
+        mos_compat: false,
         forward_wheel_by_lines: true,
         sync_unlock_others: false,
         emergency_hold_ms: 5000,

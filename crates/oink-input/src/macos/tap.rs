@@ -1819,7 +1819,7 @@ fn owner_modifier_flags(
 
 fn marked_own_event(ev: &CGEvent) -> bool {
     let tag = CGEvent::integer_value_field(Some(ev), CGEventField::EventSourceUserData);
-    tag == MAGIC || cursor::owner::event_generation(tag).is_some()
+    tag == MAGIC || cursor::owner::event_generation(tag).is_some() || super::mos::own_scroll(ev, tag)
 }
 
 fn pointer_swallow(remote: bool, disabled: bool, pointer: bool, physical: bool) -> bool {
@@ -1979,6 +1979,8 @@ unsafe extern "C-unwind" fn callback(
         CGEvent::set_flags(Some(ev), transformed_injected_flags(ev, &mapping, &injected));
         trace_gesture_delivery(ty, ev, "injected_echo_pass", None, s.remote.load(Ordering::Acquire));
         s.motion.acknowledge_cg(s.motion_generation, ty, ev);
+        // Acknowledge Oink's tag before adding the marker understood by Mos at AnnotatedSession.
+        super::mos::prepare_received_scroll(ev, ty);
         if is_motion(ty) || is_mouse_button(ty) {
             account_cursor_placement(s, ev, crate::pointer_transition::PlacementKind::Tagged, None);
         }
@@ -2301,7 +2303,8 @@ unsafe extern "C-unwind" fn callback(
         // Carry only diagnostic context through the synchronous callback. This
         // does not alter the routed event or the backend's recovery ordering.
         let metadata = key_capture_metadata(ty, ev, t.release_first.is_some());
-        let d = crate::diagnostics::with_capture(metadata, || call_handler(s, captured));
+        let forwarded = super::mos::forwarded_scroll(captured, remote, ev);
+        let d = crate::diagnostics::with_capture(metadata, || call_handler(s, &forwarded));
         if let (InputEvent::Key { pressed: true, .. }, Some(k)) = (&captured.event, t.disp_key) {
             KEY_DISPOSITION.with(|m| m.borrow_mut().insert(k, d));
         }

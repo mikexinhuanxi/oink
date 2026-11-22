@@ -29,6 +29,7 @@ mod keyboard_diagnostics;
 use crate::mac_keymap as keymap;
 mod loop_timer;
 mod main_queue;
+mod mos;
 mod physical_buttons;
 mod physical_motion;
 mod resume_hotkey;
@@ -93,6 +94,10 @@ struct MacInput {
 }
 
 impl InputBackend for MacInput {
+    fn set_mos_compat(&self, enabled: bool) {
+        mos::set_enabled(enabled);
+    }
+
     fn stop_injection_session(&self) {
         self.injector.stop_session();
     }

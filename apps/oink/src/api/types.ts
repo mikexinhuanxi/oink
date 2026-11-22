@@ -205,6 +205,8 @@ export interface InputSettings {
   take_foreground_on_leave: boolean;
   /** Windows device-local Quicker compatibility mode (remote mouse buttons injected untagged). */
   quicker_compat?: boolean;
+  /** macOS device-local Mos scroll compatibility. */
+  mos_compat?: boolean;
   /** Device-local: unlock group devices with automatic unlock when this one is unlocked. */
   sync_unlock_others?: boolean;
   emergency_hold_ms: number;

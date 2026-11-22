@@ -111,6 +111,8 @@ pub struct RoutingSettings {
     /// Windows device-local Quicker compatibility mode (default off): remote
     /// mouse button injection carries dwExtraInfo 0. Never published to peers.
     pub quicker_compat: bool,
+    /// macOS device-local Mos scroll compatibility (default off).
+    pub mos_compat: bool,
     /// Runtime projection of this device owner's persistent game preference.
     #[serde(skip)]
     pub game_mode_preference: crate::GameMode,
@@ -161,6 +163,7 @@ impl Default for RoutingSettings {
             forward_injected_input: true,
             take_foreground_on_leave: false,
             quicker_compat: false,
+            mos_compat: false,
             game_mode_preference: crate::GameMode::Auto,
             return_pointer_on_display_sleep: true,
             wake_displays_on_input: true,

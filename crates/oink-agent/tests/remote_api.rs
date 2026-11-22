@@ -361,6 +361,7 @@ fn partial_preference_commands_persist_only_explicit_local_choices() {
         || -> Value { serde_json::from_slice(&std::fs::read(dir.path().join("settings.json")).unwrap()).unwrap() };
     let before = read();
     assert!(remote.input_settings().unwrap().forward_wheel_by_lines);
+    assert!(!remote.input_settings().unwrap().mos_compat);
     assert_eq!(before["local"], json!({}));
     remote
         .set_ui_preferences(serde_json::from_value(json!({"show_status_icon":true})).unwrap())
@@ -441,9 +442,19 @@ fn partial_preference_commands_persist_only_explicit_local_choices() {
             .is_none()
     );
     assert_eq!(read(), applied);
+    for enabled in [true, false, true] {
+        remote
+            .set_input_settings(serde_json::from_value(json!({"mos_compat":enabled})).unwrap())
+            .unwrap();
+        assert_eq!(remote.input_settings().unwrap().mos_compat, enabled);
+        let mut expected = applied.clone();
+        expected["local"]["routing"]["mos_compat"] = json!(enabled);
+        assert_eq!(read(), expected);
+    }
     rt.block_on(server.close());
     rt.block_on(node.shutdown());
     let config = oink_agent::config::AgentConfig::load_from(dir.path()).unwrap();
+    assert!(config.settings.routing.mos_compat);
     assert!(!config.settings.confirm_quit);
     assert!(config.settings.show_status_icon);
     assert!(!config.settings.clipboard.unwrap().send);

@@ -306,6 +306,7 @@ export function SettingsPage({ open, platform, api, capsIme, query, jump, onActi
             case 'forwardInjectedInput':
             case 'takeForegroundOnLeave':
             case 'quickerCompat':
+            case 'mosCompat':
             case 'syncUnlock':
             case 'keepAwake':
             case 'pointerTrail':

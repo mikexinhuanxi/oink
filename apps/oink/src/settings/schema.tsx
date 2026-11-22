@@ -171,6 +171,7 @@ export const SECTIONS: SectionMeta[] = [
                     return tr('在使用本机鼠标时，反转滚轮滚动方向');
                 }, get keywords() { return tr('滚动 方向 自然滚动'); } },
             { id: 'forwardWheelByLines', get label() { return tr('按行转发滚轮事件'); }, get desc() { return tr('开启时，被控机一次滚动的行数与本机一致；关闭时，受被控机自身滚动设置影响。如部分应用滚动出现异常，请关闭此开关。'); }, get keywords() { return tr('滚动 方向 自然滚动'); } },
+            { id: 'mosCompat', only: 'mac', get label() { return tr('Mos 兼容模式'); }, get desc() { return tr('Mos 运行时，转发的鼠标滚轮跟随 Mos 的方向设置，收到的远端滚轮由 Mos 直接放行'); }, get keywords() { return tr('Mos 滚轮 滚动 平滑 兼容'); } },
             { id: 'touchpadInject', get label() {
                     return tr('注入原生触摸板事件');
                 }, get desc() {

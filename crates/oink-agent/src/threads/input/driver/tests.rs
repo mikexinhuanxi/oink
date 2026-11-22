@@ -78,16 +78,20 @@ fn external_forwarding_reads_the_latest_local_snapshot_without_restart_or_poll()
     }
 }
 #[test]
-fn quicker_compat_reaches_the_native_backend_at_start_and_on_change() {
+fn input_compatibility_reaches_the_native_backend_at_start_and_on_change() {
     use oink_foundation::input::{CaptureMode, FeelProfile};
     use oink_input::{EventHandler, InputBackend, InputError, InputPermissions};
     struct Recording {
         fake: oink_test_support::input::FakeInput,
         quicker: std::sync::Mutex<Vec<bool>>,
+        mos: std::sync::Mutex<Vec<bool>>,
     }
     impl InputBackend for Recording {
         fn set_quicker_compat(&self, enabled: bool) {
             self.quicker.lock().unwrap().push(enabled);
+        }
+        fn set_mos_compat(&self, enabled: bool) {
+            self.mos.lock().unwrap().push(enabled);
         }
         fn start(&self, handler: EventHandler) -> Result<(), InputError> {
             self.fake.start(handler)
@@ -114,15 +118,26 @@ fn quicker_compat_reaches_the_native_backend_at_start_and_on_change() {
     let backend = Arc::new(Recording {
         fake: oink_test_support::input::FakeInput::new(),
         quicker: Default::default(),
+        mos: Default::default(),
     });
     let mut h = Harness::with_backend(backend.clone());
     assert_eq!(*backend.quicker.lock().unwrap(), [false]);
+    assert_eq!(*backend.mos.lock().unwrap(), [false]);
     for enabled in [true, true, false] {
         let mut settings = (*h.driver.snapshots.settings.load()).clone();
         settings.quicker_compat = enabled;
         h.driver.snapshots.settings.publish(settings);
         h.driver.refresh();
     }
+    assert_eq!(*backend.quicker.lock().unwrap(), [false, true, false]);
+    assert_eq!(*backend.mos.lock().unwrap(), [false]);
+    for enabled in [true, true, false] {
+        let mut settings = (*h.driver.snapshots.settings.load()).clone();
+        settings.mos_compat = enabled;
+        h.driver.snapshots.settings.publish(settings);
+        h.driver.refresh();
+    }
+    assert_eq!(*backend.mos.lock().unwrap(), [false, true, false]);
     assert_eq!(*backend.quicker.lock().unwrap(), [false, true, false]);
 }
 fn input_scope(driver: &Driver) -> oink_routing::control::FocusScope {

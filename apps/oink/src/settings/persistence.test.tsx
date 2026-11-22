@@ -253,23 +253,26 @@ it('reloads the DS_Store preference from the device clipboard settings without a
   expect(unavailable.result.current.canEdit('removeDsStore')).toBe(false);
 });
 
-it('defaults Quicker compatibility off and saves only that local field',async()=>{
+it.each([
+  ['quickerCompat','quicker_compat'],
+  ['mosCompat','mos_compat'],
+] as const)('defaults %s off and saves only that local field',async(pref, field)=>{
   mocks.input.mockImplementation(async patch=>{
     mocks.state={...mocks.state,input:{...(mocks.state.input as object),...patch}};
     mocks.listeners.forEach(listener=>listener());
   });
   const mounted=renderHook(usePreferences);
-  expect(mounted.result.current.prefs.quickerCompat).toBe(false);
-  expect(mounted.result.current.canEdit('quickerCompat')).toBe(true);
+  expect(mounted.result.current.prefs[pref]).toBe(false);
+  expect(mounted.result.current.canEdit(pref)).toBe(true);
   mounted.unmount();
   for(const enabled of [true,false]) {
     const editing=renderHook(usePreferences);
     mocks.input.mockClear();
-    await act(async()=>editing.result.current.set('quickerCompat',enabled));
-    expect(mocks.input).toHaveBeenCalledExactlyOnceWith({quicker_compat:enabled});
+    await act(async()=>editing.result.current.set(pref,enabled));
+    expect(mocks.input).toHaveBeenCalledExactlyOnceWith({[field]:enabled});
     editing.unmount();
     const reloaded=renderHook(usePreferences);
-    expect(reloaded.result.current.prefs.quickerCompat).toBe(enabled);
+    expect(reloaded.result.current.prefs[pref]).toBe(enabled);
     reloaded.unmount();
   }
 });

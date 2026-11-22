@@ -156,6 +156,9 @@ pub trait InputBackend: Send + Sync {
     /// injection carries `dwExtraInfo = 0`. Other platforms ignore it.
     fn set_quicker_compat(&self, _enabled: bool) {}
 
+    /// Device-local Mos scroll compatibility on macOS.
+    fn set_mos_compat(&self, _enabled: bool) {}
+
     /// Atomic only: no native permission query on capture/injection threads.
     fn input_safety(&self) -> session_gate::InputSafety {
         Default::default()

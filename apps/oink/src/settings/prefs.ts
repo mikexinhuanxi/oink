@@ -57,6 +57,7 @@ export interface Prefs {
     forwardInjectedInput: boolean;
     takeForegroundOnLeave: boolean;
     quickerCompat: boolean;
+    mosCompat: boolean;
     syncUnlock: boolean;
     pointerTrail: boolean;
     clipReceive: boolean;
@@ -97,6 +98,7 @@ export const DEFAULT_PREFS: Prefs = {
     forwardInjectedInput: true,
     takeForegroundOnLeave: false,
     quickerCompat: false,
+    mosCompat: false,
     syncUnlock: false,
     pointerTrail: true,
     clipReceive: true,

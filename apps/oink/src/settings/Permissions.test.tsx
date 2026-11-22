@@ -97,6 +97,21 @@ it.each(['en','ja','ko','zh-Hans'])('shows default-off Quicker compatibility onl
   expect(mac.container.querySelector('[data-item="quickerCompat"]')).toBeNull();
   expect(sectionsFor('mac').flatMap(section=>section.items).some(item=>item.id==='quickerCompat')).toBe(false);
 });
+it.each(['en','ja','ko','zh-Hans'])('shows searchable, default-off Mos compatibility only on Mac in %s', language => {
+  setLanguage(language);
+  const set = vi.fn();
+  const mac = render(view(initial, '', vi.fn(), undefined, 'mac', {...prefs, set}));
+  const row = mac.container.querySelector<HTMLElement>('[data-item="mosCompat"]')!;
+  const control = within(row).getByRole('switch') as HTMLInputElement;
+  expect(control.checked).toBe(false);
+  fireEvent.click(control);
+  expect(set).toHaveBeenCalledExactlyOnceWith('mosCompat', true);
+  const found = searchSections('mac', 'Mos').get('input');
+  expect(found === 'all' || found?.has('mosCompat')).toBe(true);
+  mac.unmount();
+  const win = render(view(initial, '', vi.fn(), undefined, 'win'));
+  expect(win.container.querySelector('[data-item="mosCompat"]')).toBeNull();
+});
 const prefs = { prefs: DEFAULT_PREFS, set() {}, canEdit: () => true } as unknown as PrefsApi;
 const initial: Record<PermissionId, PermState> = { accessibility: 'not_granted', input: 'not_granted', network: 'not_required', files: 'unknown', audio: 'not_determined' };
 function view(perms = initial, query = '', onGrant = vi.fn(), onOpenPermissionSettings?: (id: PermissionId) => void, platform: Platform = 'mac', settings = prefs) {
