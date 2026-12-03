@@ -44,7 +44,7 @@ No. Oink uses a peer-to-peer design: the keyboard and mouse connected to any dev
 Yes, but trackpads on Windows have not been tested.
 
 **Can I use Mos on my Mac?**\
-With Mos 4.2.1, turn on **Settings → Input → Mos compatibility mode** on the Mac. Forwarded mouse wheels follow Mos's direction settings, incoming wheel events pass through Mos, and Mac apps keep Mos's local smoothing. The switch is off by default.
+With Mos 4.2.1, turn on **Settings → Input → Mos compatibility mode** on the Mac. Forwarded mouse wheels follow Mos's direction settings. Oink hands incoming Windows mouse wheels to Mos once macOS has selected a live target, and otherwise lets the original scroll through. The switch is off by default.
 
 **Does it support clipboard sharing and drag and drop across operating systems?**\
 Yes. The clipboard is synced across devices automatically, and you can drag text, images and files directly from one device to another — even straight into apps such as Chrome.

@@ -26,7 +26,7 @@ impl CallClass {
             MoveTo { .. } | MoveToWithDelta { .. } | MoveRelative { .. } => Self::Motion,
             Button { .. } => Self::Button,
             Key { .. } | KeyWithoutLock { .. } | Volume { .. } => Self::Key,
-            Scroll { .. } | TouchpadScroll { .. } => Self::Scroll,
+            Scroll { .. } | TouchpadScroll { .. } | RemoteWheel(_) => Self::Scroll,
             Gesture(_) | TouchpadContacts(_) => Self::Gesture,
         }
     }

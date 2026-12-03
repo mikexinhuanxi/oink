@@ -5,30 +5,50 @@
 //! Mirror its direction policy on the forwarded copy instead. Local physical
 //! wheels still reach Mos unchanged and retain its native smoothing pipeline.
 //!
-//! For received wheels, use Mos's published-source synthetic-scroll marker so
-//! it does not consume, reverse or re-smooth already resolved remote input.
-//! This depends on the [Mos 4.2.1 scroll filter] and its internal event marker.
+//! Mark received wheels for safe delivery at Session. At AnnotatedSession,
+//! Quartz supplies the target PID, so an eligible Windows wheel can lose its
+//! bypass marker and continue into the live Mos filter. Mos owns every smooth
+//! frame. A missed handoff leaves the original event marked for pass-through.
 //!
 //! [Mos 4.2.1 scroll filter]: https://github.com/Caldis/Mos/blob/0ff06a4e787abd5d8568e31865481e75abe550b4/Mos/ScrollCore/ScrollCore.swift#L51-L67
 
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::sync::RwLock;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_core_foundation::{
-    CFBoolean, CFData, CFNumber, CFPreferencesAppSynchronize, CFPreferencesCopyAppValue, CFString,
+    CFBoolean, CFData, CFNumber, CFPreferencesAppSynchronize, CFPreferencesCopyAppValue, CFRetained, CFString,
 };
 use objc2_core_graphics::{
-    CGError, CGEvent, CGEventField, CGEventSource, CGEventTapInformation, CGEventTapLocation, CGEventTapOptions,
-    CGEventType, CGGetEventTapList,
+    CGError, CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapInformation,
+    CGEventTapLocation, CGEventTapOptions, CGEventType, CGGetEventTapList,
 };
 use objc2_foundation::NSString;
 use oink_foundation::input::{CapturedEvent, InputEvent, ScrollPhase, SourceKind};
 use serde::Deserialize;
 
 const SMOOTH_MARKER: i64 = 0x4D4F53534D4F4F54;
+const MAX_PENDING_WHEELS: usize = 64;
+const WHEEL_HANDOFF_NS: u64 = 250_000_000;
+
+// The injector posts the ordinary Oink wheel with its ordinary source. The
+// timestamp is only used here to recognize the Windows wheel at Session.
+static SUBMITTED_WHEELS: Mutex<VecDeque<u64>> = Mutex::new(VecDeque::new());
+static SUBMITTED: AtomicUsize = AtomicUsize::new(0);
+static SESSION: AtomicUsize = AtomicUsize::new(0);
+static ANNOTATED: AtomicUsize = AtomicUsize::new(0);
+static OFFERED: AtomicUsize = AtomicUsize::new(0);
+static INVALID_TARGETS: AtomicUsize = AtomicUsize::new(0);
+
+// Both taps are on the capture run loop. Between them, the event carries
+// the ordinary Mos bypass marker as its fallback.
+thread_local! {
+    static PENDING_WHEELS: RefCell<VecDeque<u64>> = const { RefCell::new(VecDeque::new()) };
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Axes {
@@ -95,6 +115,21 @@ fn refresh() {
             reverse_horizontal = fallback.x,
             reverse_vertical = fallback.y,
             "Mos scroll compatibility updated"
+        );
+    }
+    let submitted = SUBMITTED.swap(0, Ordering::Relaxed);
+    let session = SESSION.swap(0, Ordering::Relaxed);
+    let annotated = ANNOTATED.swap(0, Ordering::Relaxed);
+    let offered = OFFERED.swap(0, Ordering::Relaxed);
+    let invalid_targets = INVALID_TARGETS.swap(0, Ordering::Relaxed);
+    if submitted | session | annotated | offered | invalid_targets != 0 {
+        tracing::info!(
+            submitted,
+            session,
+            annotated,
+            offered,
+            invalid_targets,
+            "remote wheel handoff"
         );
     }
 }
@@ -247,15 +282,14 @@ pub(super) fn forwarded_scroll<'a>(event: &'a CapturedEvent, remote: bool, nativ
     if !eligible_for_compensation(event, remote) {
         return Cow::Borrowed(event);
     }
-    let axes = {
-        let poll = POLL.read().unwrap_or_else(|e| e.into_inner());
-        let Some(state) = poll.snapshot.as_ref().filter(|state| state.running) else {
-            return Cow::Borrowed(event);
-        };
-        let target_pid = CGEvent::integer_value_field(Some(native), CGEventField::EventTargetUnixProcessID) as i32;
-        state.by_pid.get(&target_pid).copied().unwrap_or(state.fallback)
-    };
-    apply_direction(event, axes)
+    let pid = CGEvent::integer_value_field(Some(native), CGEventField::EventTargetUnixProcessID) as i32;
+    apply_direction(event, axes_for_pid(pid).unwrap_or_default())
+}
+
+fn axes_for_pid(pid: i32) -> Option<Axes> {
+    let poll = POLL.read().unwrap_or_else(|e| e.into_inner());
+    let state = poll.snapshot.as_ref().filter(|state| state.running)?;
+    Some(state.by_pid.get(&pid).copied().unwrap_or(state.fallback))
 }
 
 fn apply_direction(event: &CapturedEvent, axes: Axes) -> Cow<'_, CapturedEvent> {
@@ -279,42 +313,139 @@ fn apply_direction(event: &CapturedEvent, axes: Axes) -> Cow<'_, CapturedEvent> 
     Cow::Owned(forwarded)
 }
 
+fn active() -> bool {
+    POLL.read()
+        .unwrap_or_else(|e| e.into_inner())
+        .snapshot
+        .as_ref()
+        .is_some_and(|state| state.running)
+}
+
 pub(super) fn prepare_received_scroll(event: &CGEvent, ty: CGEventType) {
     if ty == CGEventType::ScrollWheel {
-        let active = POLL
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .snapshot
-            .as_ref()
-            .is_some_and(|state| state.running);
-        mark_received_scroll(event, active);
+        prepare_scroll(event, active());
     }
 }
 
-fn mark_received_scroll(event: &CGEvent, active: bool) {
-    if active
-        && CGEvent::r#type(Some(event)) == CGEventType::ScrollWheel
-        && CGEvent::integer_value_field(Some(event), CGEventField::EventSourceUserData) == super::inject::MAGIC
+fn push_wheel(queue: &mut VecDeque<u64>, stamp: u64) {
+    if queue.len() == MAX_PENDING_WHEELS {
+        queue.pop_front();
+    }
+    queue.push_back(stamp);
+}
+
+fn take_wheel(queue: &mut VecDeque<u64>, stamp: u64, now: u64) -> bool {
+    queue.retain(|candidate| now.saturating_sub(*candidate) <= WHEEL_HANDOFF_NS);
+    queue
+        .iter()
+        .position(|&candidate| candidate == stamp)
+        .and_then(|index| queue.remove(index))
+        .is_some()
+}
+
+pub(super) fn submitted_wheel(stamp: u64) {
+    push_wheel(&mut SUBMITTED_WHEELS.lock().unwrap_or_else(|e| e.into_inner()), stamp);
+    SUBMITTED.fetch_add(1, Ordering::Relaxed);
+}
+
+fn prepare_scroll(event: &CGEvent, active: bool) {
+    if !mark_received_scroll(event, active) {
+        return;
+    }
+    let stamp = CGEvent::timestamp(Some(event));
+    if take_wheel(
+        &mut SUBMITTED_WHEELS.lock().unwrap_or_else(|e| e.into_inner()),
+        stamp,
+        super::tap::now_event_ns(),
+    ) {
+        SESSION.fetch_add(1, Ordering::Relaxed);
+        PENDING_WHEELS.with(|queue| push_wheel(&mut queue.borrow_mut(), stamp));
+    }
+}
+
+pub(super) fn clear_pending_wheels() {
+    PENDING_WHEELS.with(|queue| queue.borrow_mut().clear());
+}
+
+pub(super) fn offer_received_scroll(event: &CGEvent) -> Option<CFRetained<CGEvent>> {
+    offer_wheel(event, super::tap::now_event_ns(), axes_for_pid)
+}
+
+fn offer_wheel(
+    event: &CGEvent,
+    now: u64,
+    target_axes: impl FnOnce(i32) -> Option<Axes>,
+) -> Option<CFRetained<CGEvent>> {
+    let field = |key| CGEvent::integer_value_field(Some(event), key);
+    if field(CGEventField::EventSourceUserData) != SMOOTH_MARKER || !own_scroll(event, SMOOTH_MARKER) {
+        return None;
+    }
+    let stamp = CGEvent::timestamp(Some(event));
+    if !PENDING_WHEELS.with(|queue| take_wheel(&mut queue.borrow_mut(), stamp, now)) {
+        return None;
+    }
+    ANNOTATED.fetch_add(1, Ordering::Relaxed);
+    let flags = CGEvent::flags(Some(event));
+    let shortcut = CGEventFlags::MaskControl.0 | CGEventFlags::MaskCommand.0 | CGEventFlags::MaskAlternate.0;
+    if flags.0 & shortcut != 0
+        || field(CGEventField::ScrollWheelEventScrollPhase) != 0
+        || field(CGEventField::ScrollWheelEventMomentumPhase) != 0
+        || field(CGEventField::ScrollWheelEventScrollCount) != 0
+    {
+        return None;
+    }
+    let pid = libc::pid_t::try_from(field(CGEventField::EventTargetUnixProcessID)).unwrap_or_default();
+    // SAFETY: Signal 0 only checks that the Quartz-selected target still exists.
+    if pid <= 1 || pid == std::process::id() as libc::pid_t || unsafe { libc::kill(pid, 0) } != 0 {
+        INVALID_TARGETS.fetch_add(1, Ordering::Relaxed);
+        return None;
+    }
+    let axes = target_axes(pid)?;
+    // Use the same handoff as the native scroll trial: a detached copy with a
+    // clean HID source. Keep the annotated target, location, and scroll data.
+    // Until the copy is ready, the original remains a bypass event.
+    let copy = CGEvent::new_copy(Some(event))?;
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)?;
+    CGEventSource::set_local_events_suppression_interval(Some(&source), 0.0);
+    CGEvent::set_source(Some(&copy), Some(&source));
+    if CGEvent::integer_value_field(Some(&copy), CGEventField::EventSourceUserData) == SMOOTH_MARKER
+        || CGEvent::integer_value_field(Some(&copy), CGEventField::EventTargetUnixProcessID) != i64::from(pid)
+    {
+        return None;
+    }
+    // The router has already resolved the Windows wheel direction. Counter
+    // Mos's target-app reversal on this copy only; Mos still smooths the wheel.
+    if axes != Axes::default() {
+        super::tap::reverse_wheel_axes(&copy, axes.x, axes.y);
+    }
+    OFFERED.fetch_add(1, Ordering::Relaxed);
+    Some(copy)
+}
+
+fn mark_received_scroll(event: &CGEvent, active: bool) -> bool {
+    let tag = CGEvent::integer_value_field(Some(event), CGEventField::EventSourceUserData);
+    active && tag == super::inject::MAGIC && own_scroll_type(event) && replace_scroll_tag(event, SMOOTH_MARKER)
+}
+
+fn replace_scroll_tag(event: &CGEvent, tag: i64) -> bool {
+    // Core Graphics caches field values on reads. Replace the event's source
+    // with a copy so the original shared source keeps its own marker.
+    let Some(source) = CGEvent::new_source_from_event(Some(event)) else {
+        return false;
+    };
+    CGEventSource::set_user_data(Some(&source), tag);
+    CGEvent::set_source(Some(event), Some(&source));
+    true
+}
+
+fn own_scroll_type(event: &CGEvent) -> bool {
+    CGEvent::r#type(Some(event)) == CGEventType::ScrollWheel
         && CGEvent::integer_value_field(Some(event), CGEventField::EventSourceUnixProcessID)
             == i64::from(std::process::id())
-    {
-        // CoreGraphics caches source-owned fields after their first read.
-        // Setting EventSourceUserData alone leaves the already-read Oink tag
-        // unchanged on macOS. Replace a copied source, never the shared
-        // injector source (which also owns keyboard and pointer events).
-        if let Some(source) = CGEvent::new_source_from_event(Some(event)) {
-            CGEventSource::set_user_data(Some(&source), SMOOTH_MARKER);
-            CGEvent::set_source(Some(event), Some(&source));
-        }
-    }
 }
 
 pub(super) fn own_scroll(event: &CGEvent, tag: i64) -> bool {
-    // A previously marked event still belongs to us if the setting changed in flight.
-    tag == SMOOTH_MARKER
-        && CGEvent::r#type(Some(event)) == CGEventType::ScrollWheel
-        && CGEvent::integer_value_field(Some(event), CGEventField::EventSourceUnixProcessID)
-            == i64::from(std::process::id())
+    tag == SMOOTH_MARKER && own_scroll_type(event)
 }
 
 #[cfg(test)]
@@ -458,6 +589,70 @@ mod tests {
                 );
                 assert_eq!(payload(), before);
             }
+        }
+    }
+
+    #[test]
+    fn annotated_handoff_copies_eligible_wheels_and_keeps_the_original_as_fallback() {
+        // SAFETY: getppid takes no arguments and only reads the process ID.
+        let target = i64::from(unsafe { libc::getppid() });
+        for (submitted, pid, active, age, flags, phase, expects_handoff) in [
+            (true, target, true, 2, CGEventFlags::MaskShift, 0, true),
+            (true, 0, true, 2, CGEventFlags(0), 0, false),
+            (true, -1, true, 2, CGEventFlags(0), 0, false),
+            (true, i64::from(i32::MAX), true, 2, CGEventFlags(0), 0, false),
+            (true, i64::from(std::process::id()), true, 2, CGEventFlags(0), 0, false),
+            (true, target, false, 2, CGEventFlags(0), 0, false),
+            (true, target, true, WHEEL_HANDOFF_NS + 1, CGEventFlags(0), 0, false),
+            (true, target, true, 2, CGEventFlags::MaskControl, 0, false),
+            (true, target, true, 2, CGEventFlags(0), 2, false),
+            (false, target, true, 2, CGEventFlags(0), 0, false),
+        ] {
+            clear_pending_wheels();
+            let event =
+                CGEvent::new_scroll_wheel_event2(None, objc2_core_graphics::CGScrollEventUnit::Pixel, 2, 30, -13, 0)
+                    .unwrap();
+            let pid_field = CGEventField::EventTargetUnixProcessID;
+            let tag_field = CGEventField::EventSourceUserData;
+            let phase_field = CGEventField::ScrollWheelEventScrollPhase;
+            let fields = |event: &CGEvent| {
+                (
+                    CGEvent::integer_value_field(Some(event), pid_field),
+                    CGEvent::integer_value_field(Some(event), phase_field),
+                    CGEvent::double_value_field(Some(event), CGEventField::ScrollWheelEventPointDeltaAxis1),
+                    CGEvent::double_value_field(Some(event), CGEventField::ScrollWheelEventPointDeltaAxis2),
+                    CGEvent::flags(Some(event)),
+                    CGEvent::location(Some(event)),
+                    CGEvent::timestamp(Some(event)),
+                )
+            };
+            CGEvent::set_integer_value_field(Some(&event), pid_field, pid);
+            CGEvent::set_integer_value_field(Some(&event), tag_field, super::super::inject::MAGIC);
+            CGEvent::set_integer_value_field(Some(&event), phase_field, phase);
+            CGEvent::set_flags(Some(&event), flags);
+            let stamp = super::super::tap::now_event_ns();
+            CGEvent::set_timestamp(Some(&event), stamp);
+            if submitted {
+                submitted_wheel(stamp);
+            }
+            let original = fields(&event);
+            prepare_scroll(&event, true);
+            let copy = offer_wheel(&event, stamp + age, |pid| {
+                assert_eq!(i64::from(pid), target);
+                active.then_some(Axes { x: false, y: true })
+            });
+            assert_eq!(copy.is_some(), expects_handoff);
+            if let Some(copy) = copy {
+                assert_eq!(CGEvent::integer_value_field(Some(&copy), tag_field), 0);
+                let mut compensated = original;
+                compensated.2 = -compensated.2;
+                assert_eq!(fields(&copy), compensated);
+                super::super::tap::reverse_wheel_axes(&copy, false, true);
+                assert_eq!(fields(&copy), original);
+            }
+            assert_eq!(CGEvent::integer_value_field(Some(&event), tag_field), SMOOTH_MARKER);
+            assert_eq!(fields(&event), original);
+            assert!(PENDING_WHEELS.with(|queue| queue.borrow().is_empty()));
         }
     }
 

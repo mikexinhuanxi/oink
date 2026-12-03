@@ -354,6 +354,8 @@ pub enum InjectEvent {
         code: KeyCode,
         pressed: bool,
     },
+    /// A Windows mouse wheel eligible for handoff to Mos on macOS.
+    RemoteWheel(ScrollInjection),
 }
 
 /// Existing scroll delivery, retained alongside precision touchpad metadata.

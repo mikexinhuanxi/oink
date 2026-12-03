@@ -502,10 +502,11 @@ impl Injector {
             InjectEvent::Button { button, pressed } => self
                 .button(&mut st, *button, *pressed, CGEventTapLocation::HIDEventTap, None)
                 .and_then(ButtonSubmission::acknowledged),
-            InjectEvent::Scroll { dx, dy, unit, phase } => self.scroll(&mut st, *dx, *dy, *unit, *phase),
+            InjectEvent::Scroll { dx, dy, unit, phase } => self.scroll(&mut st, *dx, *dy, *unit, *phase, false),
+            InjectEvent::RemoteWheel(wheel) => self.scroll(&mut st, wheel.dx, wheel.dy, wheel.unit, wheel.phase, true),
             // Only Windows routing emits this local variant; preserve wheel semantics if supplied directly.
             InjectEvent::TouchpadScroll { wheel, .. } => {
-                self.scroll(&mut st, wheel.dx, wheel.dy, wheel.unit, wheel.phase)
+                self.scroll(&mut st, wheel.dx, wheel.dy, wheel.unit, wheel.phase, false)
             }
             InjectEvent::Key { code, pressed } | InjectEvent::KeyWithoutLock { code, pressed } => {
                 let result = self.key(&mut st, *code, *pressed);
@@ -1003,7 +1004,15 @@ impl Injector {
         })
     }
 
-    fn scroll(&self, st: &mut State, dx: f64, dy: f64, unit: ScrollUnit, phase: ScrollPhase) -> Result<(), InputError> {
+    fn scroll(
+        &self,
+        st: &mut State,
+        dx: f64,
+        dy: f64,
+        unit: ScrollUnit,
+        phase: ScrollPhase,
+        offer_to_mos: bool,
+    ) -> Result<(), InputError> {
         let (rx, ry) = st.scroll_rem;
         let (ix, rx) = split(rx + dx);
         let (iy, ry) = split(ry + dy);
@@ -1022,7 +1031,18 @@ impl Injector {
         }
         CGEvent::set_location(Some(&ev), self.next_location(st));
         CGEvent::set_flags(Some(&ev), self.flags(st));
-        self.post(&ev)?;
+        if offer_to_mos {
+            // The Session echo does not confirm app delivery. Waiting for a missing
+            // echo on each wheel held the shared injection worker 250 ms per tick.
+            // These discrete wheels own no pending pointer or key state.
+            let stamp = super::tap::now_event_ns();
+            CGEvent::set_timestamp(Some(&ev), stamp);
+            CGEvent::set_integer_value_field(Some(&ev), CGEventField::EventSourceUserData, MAGIC);
+            super::mos::submitted_wheel(stamp);
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
+        } else {
+            self.post(&ev)?;
+        }
         if matches!(
             phase,
             ScrollPhase::Ended | ScrollPhase::Cancelled | ScrollPhase::MomentumEnded

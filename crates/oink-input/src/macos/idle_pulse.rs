@@ -216,14 +216,22 @@ unsafe extern "C-unwind" fn filter_callback(
             })
         })
     }) {
+        super::mos::clear_pending_wheels();
         return event.as_ptr();
     }
     // SAFETY: Quartz supplies a valid event for the callback duration.
-    if ty == PULSE_TYPE && tagged(unsafe { event.as_ref() }, TAG) {
-        std::ptr::null_mut()
-    } else {
-        event.as_ptr()
+    let scroll = unsafe { event.as_ref() };
+    if ty == PULSE_TYPE {
+        if tagged(scroll, TAG) {
+            return std::ptr::null_mut();
+        }
+        // This existing scroll-only tap precedes Mos at AnnotatedSession.
+        if let Some(replacement) = super::mos::offer_received_scroll(scroll) {
+            // Quartz releases a replacement after passing it down the tap chain.
+            return CFRetained::into_raw(replacement).as_ptr();
+        }
     }
+    event.as_ptr()
 }
 
 #[cfg(all(test, debug_assertions))]

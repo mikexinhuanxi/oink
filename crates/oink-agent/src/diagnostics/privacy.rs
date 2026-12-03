@@ -170,7 +170,10 @@ impl SafeInput {
             },
             InjectEvent::MoveRelative { dx, dy } => Self::Motion { dx, dy, raw: true },
             InjectEvent::Button { button, pressed } => Self::Button { button, pressed },
-            InjectEvent::Scroll { dx, dy, unit, phase } => Self::Scroll { dx, dy, unit, phase },
+            InjectEvent::Scroll { dx, dy, unit, phase }
+            | InjectEvent::RemoteWheel(oink_foundation::input::ScrollInjection { dx, dy, unit, phase }) => {
+                Self::Scroll { dx, dy, unit, phase }
+            }
             InjectEvent::TouchpadScroll {
                 dx,
                 dy,

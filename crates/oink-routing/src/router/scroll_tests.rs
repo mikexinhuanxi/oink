@@ -298,6 +298,8 @@ fn every_scroll_source_and_direction_ignores_physical_display_size() {
                             target.inject_scroll(from, kind, dx, dy, unit, ScrollPhase::None, None);
                             let expected_pixels = if source_unit == ScrollUnit::Pixel {
                                 (0.25, -0.5)
+                            } else if source_os == Os::Windows && target_os == Os::MacOS && kind == SourceKind::Mouse {
+                                (7.5, -15.)
                             } else {
                                 (24., -48.)
                             };
@@ -523,6 +525,7 @@ fn source_line_preference_controls_both_platforms_without_target_preference_adop
                 source.feel.wheel_lines_per_notch = (source_os == Os::Windows).then_some(3.);
                 target.feel.wheel_lines_per_notch = (target_os == Os::Windows).then_some(6.);
                 source.test_connect(to, 0);
+                target.set_peer_os(from, source_os, 0);
                 source.holder = to;
                 source.claim = to;
                 source.out.clear();
@@ -557,11 +560,14 @@ fn source_line_preference_controls_both_platforms_without_target_preference_adop
                 let lines = if source_os == Os::Windows { 3. } else { 4.5 };
                 assert_eq!((dx, dy, unit), (lines, -lines * 2., ScrollAmount::Lines));
                 assert_eq!(steps, (!by_lines).then_some(Point::new(1., -2.)));
-                let factor = if target_os == Os::Windows { 1. / 6. } else { 32. };
-                for old_receiver in [false, true] {
+                let factor = match (source_os, target_os) {
+                    (_, Os::Windows) => 1. / 6.,
+                    (Os::Windows, Os::MacOS) => 10.,
+                    _ => 32.,
+                };
+                for lines_only in [false, true] {
                     target.out.clear();
-                    // An old receiver ignores key 103: the unchanged base fields
-                    // still yield source lines, exactly the ON fallback.
+                    // A packet without native steps still uses the source line amount.
                     target.inject_scroll(
                         from,
                         SourceKind::Mouse,
@@ -569,9 +575,9 @@ fn source_line_preference_controls_both_platforms_without_target_preference_adop
                         dy,
                         unit,
                         ScrollPhase::None,
-                        if old_receiver { None } else { steps },
+                        if lines_only { None } else { steps },
                     );
-                    let native = !by_lines && !old_receiver;
+                    let native = !by_lines && !lines_only;
                     assert_eq!(
                         target.out.pop(),
                         Some(Output::Inject(InjectEvent::Scroll {
@@ -584,11 +590,96 @@ fn source_line_preference_controls_both_platforms_without_target_preference_adop
                             },
                             phase: ScrollPhase::None,
                         })),
-                        "lines={by_lines}, source={source_os:?}, target={target_os:?}, old={old_receiver}"
+                        "lines={by_lines}, source={source_os:?}, target={target_os:?}, lines_only={lines_only}"
                     );
                 }
             }
         }
+    }
+}
+
+#[test]
+fn windows_mouse_lines_to_mac_keep_scroll_speed_and_direction() {
+    use oink_foundation::input_transform::InputTransform;
+
+    let from = DeviceId([2; 32]);
+    let mut target = Router::new(
+        RouterConfig::new(
+            oink_foundation::session::Boot {
+                device_id: DeviceId([1; 32]),
+                nonce: [1; 16],
+            },
+            "target",
+            Os::MacOS,
+        ),
+        Arc::new(crate::SimpleLayout::default()),
+    );
+    target.set_peer_os(from, Os::Windows, 0);
+    let mut transform = InputTransform::initial("windows");
+    transform.macos.reverse_wheel = true;
+    target.set_input_transforms([(from, transform)].into());
+    target.cfg.settings.remote_scroll_speed = 1.5;
+    target.out.clear();
+
+    target.inject_scroll(
+        from,
+        SourceKind::Mouse,
+        0.,
+        0.,
+        ScrollAmount::Lines,
+        ScrollPhase::None,
+        None,
+    );
+    assert!(target.out.is_empty());
+
+    target.inject_scroll(
+        from,
+        SourceKind::Mouse,
+        0.75,
+        -3.,
+        ScrollAmount::Lines,
+        ScrollPhase::None,
+        None,
+    );
+    assert_eq!(
+        target.out.pop(),
+        Some(Output::Inject(InjectEvent::Scroll {
+            dx: -11.25,
+            dy: 45.,
+            unit: ScrollUnit::Pixel,
+            phase: ScrollPhase::None,
+        }))
+    );
+
+    target.cfg.settings.mos_compat = true;
+    for (source, amount, phase, steps, expected) in [
+        (SourceKind::Mouse, ScrollAmount::Lines, ScrollPhase::None, None, true),
+        (
+            SourceKind::Mouse,
+            ScrollAmount::Lines,
+            ScrollPhase::None,
+            Some(Point::new(1., -2.)),
+            true,
+        ),
+        (
+            SourceKind::Touchpad,
+            ScrollAmount::Lines,
+            ScrollPhase::None,
+            None,
+            false,
+        ),
+        (
+            SourceKind::Mouse,
+            ScrollAmount::Lines,
+            ScrollPhase::Changed,
+            None,
+            false,
+        ),
+        (SourceKind::Mouse, ScrollAmount::Pixels, ScrollPhase::None, None, false),
+    ] {
+        target.inject_scroll(from, source, 1., -2., amount, phase, steps);
+        let output = target.out.pop().unwrap();
+        assert_eq!(matches!(output, Output::Inject(InjectEvent::RemoteWheel(_))), expected);
     }
 }
 

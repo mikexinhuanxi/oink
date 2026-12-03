@@ -2435,25 +2435,33 @@ unsafe extern "C-unwind" fn callback(
 }
 
 fn reverse_wheel_event(ev: &CGEvent) {
+    reverse_wheel_axes(ev, true, true);
+}
+
+pub(super) fn reverse_wheel_axes(ev: &CGEvent, horizontal: bool, vertical: bool) {
     let integers = [
-        CGEventField::ScrollWheelEventDeltaAxis1,
-        CGEventField::ScrollWheelEventDeltaAxis2,
-        CGEventField::ScrollWheelEventPointDeltaAxis1,
-        CGEventField::ScrollWheelEventPointDeltaAxis2,
+        (vertical, CGEventField::ScrollWheelEventDeltaAxis1),
+        (horizontal, CGEventField::ScrollWheelEventDeltaAxis2),
+        (vertical, CGEventField::ScrollWheelEventPointDeltaAxis1),
+        (horizontal, CGEventField::ScrollWheelEventPointDeltaAxis2),
     ]
-    .map(|field| (field, CGEvent::integer_value_field(Some(ev), field)));
+    .map(|(reverse, field)| (reverse, field, CGEvent::integer_value_field(Some(ev), field)));
     let fixed = [
-        CGEventField::ScrollWheelEventFixedPtDeltaAxis1,
-        CGEventField::ScrollWheelEventFixedPtDeltaAxis2,
+        (vertical, CGEventField::ScrollWheelEventFixedPtDeltaAxis1),
+        (horizontal, CGEventField::ScrollWheelEventFixedPtDeltaAxis2),
     ]
-    .map(|field| (field, CGEvent::double_value_field(Some(ev), field)));
+    .map(|(reverse, field)| (reverse, field, CGEvent::double_value_field(Some(ev), field)));
     // Quartz setters update related scroll representations. Read the complete
     // native delta snapshot before writing either axis so values are reversed once.
-    for (field, value) in integers {
-        CGEvent::set_integer_value_field(Some(ev), field, -value);
+    for (reverse, field, value) in integers {
+        if reverse {
+            CGEvent::set_integer_value_field(Some(ev), field, -value);
+        }
     }
-    for (field, value) in fixed {
-        CGEvent::set_double_value_field(Some(ev), field, -value);
+    for (reverse, field, value) in fixed {
+        if reverse {
+            CGEvent::set_double_value_field(Some(ev), field, -value);
+        }
     }
 }
 fn transformed_injected_flags(ev: &CGEvent, mapping: &[(KeyCode, KeyCode)], injected: &[KeyCode]) -> CGEventFlags {

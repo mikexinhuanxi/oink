@@ -169,7 +169,7 @@ export const en = {
   "使本机被控制时 Quicker 能正常使用": "Lets Quicker work while this computer is being controlled",
   "Quicker 轮盘 手势 兼容": "Quicker pie menu gesture compatibility",
   "Mos 兼容模式": "Mos compatibility mode",
-  "Mos 运行时，转发的鼠标滚轮跟随 Mos 的方向设置，收到的远端滚轮由 Mos 直接放行": "While Mos is running, forwarded mouse-wheel events follow its direction settings, and incoming wheel events pass through Mos unchanged",
+  "Mos 运行时，转发的滚轮跟随 Mos 的方向设置，来自 Windows 的鼠标滚轮交给 Mos 平滑处理": "While Mos is running, forwarded wheels follow its direction settings, and Mos smooths incoming Windows mouse-wheel input",
   "Mos 滚轮 滚动 平滑 兼容": "Mos mouse wheel scroll smoothing compatibility",
   "音频质量": "Audio quality",
   "音频 缓冲 码率 断音 图表": "audio buffer bitrate dropouts chart",

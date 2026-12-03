@@ -606,7 +606,8 @@ impl InputBackend for WinInput {
                     phase: wheel.phase,
                 })
             }
-            InjectEvent::Scroll { dx, dy, unit, .. } => {
+            InjectEvent::Scroll { dx, dy, unit, .. }
+            | InjectEvent::RemoteWheel(oink_foundation::input::ScrollInjection { dx, dy, unit, .. }) => {
                 let lines = settings::wheel_lines_per_notch();
                 let (ux, uy) = match unit {
                     ScrollUnit::Line => (inject::notch_to_wheel(*dx), inject::notch_to_wheel(*dy)),

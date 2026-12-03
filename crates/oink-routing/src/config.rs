@@ -71,7 +71,7 @@ pub struct RoutingSettings {
     pub heartbeat_interval_ms: u32,
     pub heartbeat_timeout_ms: u32,
     pub button_handoff: ButtonHandoff,
-    /// Legacy serialized setting; scrolling now uses a fixed 32 pixels/line, independent of display size.
+    /// Legacy serialized setting; scroll conversion is independent of display size.
     pub line_height_ratio: f64,
     /// 本机作为目标时注入滚动的单位；`None` 按系统：macOS 像素、Windows 行（滚轮格）。
     pub scroll_output: Option<ScrollUnit>,

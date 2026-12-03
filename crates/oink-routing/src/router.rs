@@ -23,10 +23,11 @@ use crate::config::{ButtonHandoff, Os, RouterConfig};
 use crate::hotkey::{HotkeyBinding, Hotkeys, Mods};
 use crate::layout::{LayoutQuery, ScreenId, ScreenPos};
 
-// Scroll units are independent of real displays. Keep legacy wire values at a
-// fixed canonical scale and ordinary wheel lines at the historical default 32px.
+// Keep scroll conversion independent of real displays, including legacy wire values.
 const SCROLL_PIXELS_PER_LINE: f64 = 32.0;
 const LEGACY_SCROLL_REFERENCE_PER_PIXEL: f64 = 0.25 / 686.0;
+// Match the default Core Graphics wheel scale for Windows mouse lines sent to macOS.
+const MAC_WHEEL_POINTS_PER_LINE: f64 = 10.0;
 
 #[cfg(test)]
 mod activity_tests;
@@ -3378,28 +3379,44 @@ impl Router {
             Os::Windows => ScrollUnit::Line,
             _ => ScrollUnit::Pixel,
         });
+        let windows_mouse = self.cfg.os == Os::MacOS
+            && source == SourceKind::Mouse
+            && phase == ScrollPhase::None
+            && unit == ScrollAmount::Lines
+            && self.peers.get(&origin).is_some_and(|peer| peer.os == Os::Windows);
+        let speed = sign * s.remote_scroll_speed;
+        let wheel_event = |dx, dy, unit| {
+            if windows_mouse && s.mos_compat {
+                InjectEvent::RemoteWheel(oink_foundation::input::ScrollInjection { dx, dy, unit, phase })
+            } else {
+                InjectEvent::Scroll { dx, dy, unit, phase }
+            }
+        };
         let mpu = LEGACY_SCROLL_REFERENCE_PER_PIXEL;
         let lpn = self.feel.wheel_lines_per_notch.filter(|v| *v > 0.0).unwrap_or(1.0);
-        // OFF events carry their own native steps. The base Lines remain intact
-        // for old receivers; absence deliberately keeps the original target-line
-        // mapping. Never reconstruct the mode or steps from mutable peer state.
+        // OFF events carry their own native steps. The base lines remain intact
+        // for older receivers and are used when native steps are absent.
         if let Some(steps) = wheel_steps
             .filter(|_| source == SourceKind::Mouse && phase == ScrollPhase::None && unit == ScrollAmount::Lines)
         {
-            self.out.push(Output::Inject(InjectEvent::Scroll {
-                dx: steps.x * sign * s.remote_scroll_speed,
-                dy: steps.y * sign * s.remote_scroll_speed,
-                unit: ScrollUnit::Line,
-                phase,
-            }));
+            self.out.push(Output::Inject(wheel_event(
+                steps.x * speed,
+                steps.y * speed,
+                ScrollUnit::Line,
+            )));
             return;
         }
-        // A fixed 32 source pixels per line retains the default wheel fallback
-        // without feeding layout screen size back into pixel scrolling.
         let k = match (unit, out_unit) {
             (ScrollAmount::Pixels, ScrollUnit::Pixel) => 1.0,
             (ScrollAmount::Pixels, ScrollUnit::Line) => 1.0 / SCROLL_PIXELS_PER_LINE / lpn,
             (ScrollAmount::Reference, ScrollUnit::Pixel) => 1.0 / mpu,
+            (ScrollAmount::Lines, ScrollUnit::Pixel) if windows_mouse => {
+                // A zero line count can be an explicit Windows preference.
+                if dx == 0.0 && dy == 0.0 {
+                    return;
+                }
+                MAC_WHEEL_POINTS_PER_LINE
+            }
             (ScrollAmount::Lines, ScrollUnit::Pixel) => SCROLL_PIXELS_PER_LINE,
             (ScrollAmount::Reference, ScrollUnit::Line) => 1.0 / mpu / SCROLL_PIXELS_PER_LINE / lpn,
             (ScrollAmount::Lines, ScrollUnit::Line) => 1.0 / lpn,
@@ -3424,12 +3441,7 @@ impl Router {
                 wheel,
             }
         } else {
-            InjectEvent::Scroll {
-                dx: wheel.dx,
-                dy: wheel.dy,
-                unit: wheel.unit,
-                phase,
-            }
+            wheel_event(wheel.dx, wheel.dy, wheel.unit)
         };
         self.out.push(Output::Inject(event));
     }
